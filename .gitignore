@@ -1,0 +1,13 @@
+# 依存パッケージ（GitHubに上げる必要なし）
+node_modules/
+
+# ビルド成果物（Firebase に deploy するときにだけ必要）
+dist/
+
+# 環境変数（APIキーなど絶対に公開したくないもの）
+.env
+.env.local
+.env.*.local
+
+# macOS のゴミファイル
+.DS_Store
