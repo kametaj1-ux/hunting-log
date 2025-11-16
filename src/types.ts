@@ -36,6 +36,10 @@ export interface Trap {
   setupTime: string;
   status: TrapStatus;
   isDaiRegion?: boolean;
+
+    // 追加
+  latitude?: number | null;
+  longitude?: number | null;
 }
 
 // ---------- 性別 ----------
