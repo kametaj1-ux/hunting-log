@@ -8,6 +8,10 @@ type MapPinModalProps = {
   onClose: () => void;
 };
 
+type LatLng = { lat: number; lng: number };
+
+const DEFAULT_CENTER: LatLng = { lat: 34.25, lng: 133.0 }; // 大三島付近
+
 const MapPinModal: React.FC<MapPinModalProps> = ({
   initialLatitude,
   initialLongitude,
@@ -15,223 +19,192 @@ const MapPinModal: React.FC<MapPinModalProps> = ({
   onClose,
 }) => {
   const mapContainerRef = useRef<HTMLDivElement | null>(null);
-  const markerRef = useRef<any>(null);
   const mapRef = useRef<any>(null);
-
-  // 「今このモーダルで使う中心座標」を保持する
-  const centerRef = useRef<{ lat: number; lng: number } | null>(null);
+  const markerRef = useRef<any>(null);
 
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
-    const apiKey = import.meta.env.VITE_APP_GOOGLE_MAPS_API_KEY;
-    const mapId = import.meta.env.VITE_APP_GOOGLE_MAPS_MAP_ID;
+  // ① 初期中心を決める（保存済みlat/lngがあれば最優先）
+  const resolveInitialCenter = (): Promise<LatLng> => {
+    if (typeof initialLatitude === 'number' && typeof initialLongitude === 'number') {
+      return Promise.resolve({ lat: initialLatitude, lng: initialLongitude });
+    }
 
+    return new Promise((resolve) => {
+      if (!navigator.geolocation) {
+        resolve(DEFAULT_CENTER);
+        return;
+      }
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          resolve({
+            lat: pos.coords.latitude,
+            lng: pos.coords.longitude,
+          });
+        },
+        () => {
+          // 許可しない/取れない場合はデフォルトへ
+          resolve(DEFAULT_CENTER);
+        },
+        { enableHighAccuracy: true, timeout: 8000 }
+      );
+    });
+  };
+
+  useEffect(() => {
+    let cancelled = false;
+
+    const apiKey = import.meta.env.VITE_APP_GOOGLE_MAPS_API_KEY;
+    // Map ID（AdvancedMarker の警告回避用。設定していれば自動で使う）
+    const MAP_ID =
+      import.meta.env.VITE_APP_GOOGLE_MAPS_MAP_ID ||
+      import.meta.env.VITE_APP_GOOGLE_MAP_ID ||
+      '';
     if (!apiKey) {
       setError('VITE_APP_GOOGLE_MAPS_API_KEY が設定されていません');
       setIsLoading(false);
       return;
     }
 
-    // 1️⃣ とりあえずの基準値（罠が座標を持っていればそれ、なければ大三島付近）
-    const baseCenter = {
-      lat:
-        typeof initialLatitude === 'number'
-          ? initialLatitude
-          : 34.25, // 大三島あたり
-      lng:
-        typeof initialLongitude === 'number'
-          ? initialLongitude
-          : 133.0,
-    };
-    centerRef.current = baseCenter;
-
-    // 2️⃣ 現在地取得を試みる（許可されたら centerRef を現在地に更新）
-    if (navigator.geolocation) {
-      navigator.geolocation.getCurrentPosition(
-        (pos) => {
-          const { latitude, longitude } = pos.coords;
-          const newCenter = { lat: latitude, lng: longitude };
-          centerRef.current = newCenter;
-
-          // すでに地図が初期化済みなら、中心とピンも動かす
-          const map = mapRef.current;
-          const marker = markerRef.current;
-          if (map && marker) {
-            map.setCenter(newCenter);
-            marker.position = newCenter;
-          }
-        },
-        (geoErr) => {
-          // 拒否された・失敗した場合は何もしない（baseCenter のまま）
-          console.warn('geolocation error', geoErr);
-        },
-        {
-          enableHighAccuracy: true,
-          timeout: 10000,
+    const initMap = async () => {
+      try {
+        const g = (window as any).google;
+        if (!g?.maps || !mapContainerRef.current) {
+          throw new Error('Google Maps を初期化できませんでした');
         }
-      );
+
+        const center = await resolveInitialCenter();
+        if (cancelled) return;
+
+        const map = new g.maps.Map(mapContainerRef.current, {
+          center,
+          zoom: 16,
+          mapId: MAP_ID || undefined,
+          mapTypeId: 'hybrid', // 航空写真＋道路名
+          mapTypeControl: false,
+          streetViewControl: false,
+          fullscreenControl: false,
+          clickableIcons: false,
+          gestureHandling: 'greedy',
+        });
+
+        mapRef.current = map;
+
+        // AdvancedMarker が使えるなら使う／なければ従来Marker
+        const AdvancedMarker = g.maps?.marker?.AdvancedMarkerElement;
+
+        if (AdvancedMarker) {
+          markerRef.current = new AdvancedMarker({
+            map,
+            position: center,
+            gmpDraggable: true,
+          });
+
+          map.addListener('click', (e: any) => {
+            if (!markerRef.current) return;
+            markerRef.current.position = e.latLng;
+          });
+
+          markerRef.current.addListener('dragend', () => {
+            // 何もしない（位置は markerRef から取る）
+          });
+        } else {
+          markerRef.current = new g.maps.Marker({
+            map,
+            position: center,
+            draggable: true,
+          });
+
+          map.addListener('click', (e: any) => {
+            if (!markerRef.current) return;
+            markerRef.current.setPosition(e.latLng);
+          });
+        }
+
+        setIsLoading(false);
+      } catch (err: any) {
+        if (cancelled) return;
+        setError(err?.message || 'Google Maps を初期化できませんでした');
+        setIsLoading(false);
+      }
+    };
+
+    // ② 既に読み込み済みなら即初期化
+    if ((window as any).google?.maps) {
+      initMap();
+      return () => {
+        cancelled = true;
+      };
     }
 
-    let intervalId: number | undefined;
-
-    const initMap = () => {
-      const g = (window as any).google;
-      if (
-        !g ||
-        !g.maps ||
-        !g.maps.marker ||
-        !g.maps.marker.AdvancedMarkerElement ||
-        !mapContainerRef.current
-      ) {
-        setError('Google Maps を初期化できませんでした');
-        setIsLoading(false);
-        return;
-      }
-
-      // geolocation で更新済みならその値、まだなら baseCenter
-      const center = centerRef.current ?? baseCenter;
-
-      const mapOptions: any = {
-        center,
-        zoom: 13,
-        mapTypeControl: false,
-        streetViewControl: false,
-        fullscreenControl: false,
+    // ③ scriptが既にある場合：読み込み待ち
+    const existingScript = document.getElementById('google-maps-script') as HTMLScriptElement | null;
+    if (existingScript) {
+      const timer = setInterval(() => {
+        if ((window as any).google?.maps) {
+          clearInterval(timer);
+          initMap();
+        }
+      }, 200);
+      return () => {
+        cancelled = true;
+        clearInterval(timer);
       };
+    }
 
-      if (mapId) {
-        mapOptions.mapId = mapId;
-      }
-
-      const map = new g.maps.Map(mapContainerRef.current, mapOptions);
-      mapRef.current = map;
-
-      const marker = new g.maps.marker.AdvancedMarkerElement({
-        map,
-        position: center,
-        gmpDraggable: true,
-      });
-
-      markerRef.current = marker;
-
-      // 地図クリックでマーカー移動
-      map.addListener('click', (event: any) => {
-        if (!event.latLng) return;
-        marker.position = event.latLng;
-      });
-
+    // ④ 初回読み込み：async/deferでscript追加
+    const script = document.createElement('script');
+    script.id = 'google-maps-script';
+    script.src = `https://maps.googleapis.com/maps/api/js?key=${apiKey}&language=ja&libraries=marker`;
+    script.async = true;
+    script.defer = true;
+    script.onload = () => initMap();
+    script.onerror = () => {
+      if (cancelled) return;
+      setError('Google Maps の読み込みに失敗しました');
       setIsLoading(false);
     };
-
-    // すでに Google Maps が読み込まれている場合
-    if ((window as any).google?.maps) {
-      try {
-        initMap();
-      } catch (e) {
-        console.error(e);
-        setError('Google Maps の初期化中にエラーが発生しました');
-        setIsLoading(false);
-      }
-      return;
-    }
-
-    const existingScript = document.getElementById(
-      'google-maps-script'
-    ) as HTMLScriptElement | null;
-
-    if (existingScript) {
-      // script 読み込み完了待ち
-      intervalId = window.setInterval(() => {
-        const g = (window as any).google;
-        if (g?.maps && g.maps.marker && g.maps.marker.AdvancedMarkerElement) {
-          if (intervalId) window.clearInterval(intervalId);
-          try {
-            initMap();
-          } catch (e) {
-            console.error(e);
-            setError('Google Maps の初期化中にエラーが発生しました');
-            setIsLoading(false);
-          }
-        }
-      }, 300);
-    } else {
-      // 初回読み込み：公式推奨パラメータ
-      const script = document.createElement('script');
-      script.id = 'google-maps-script';
-      script.src =
-        `https://maps.googleapis.com/maps/api/js` +
-        `?key=${apiKey}` +
-        `&language=ja` +
-        `&v=weekly` +
-        `&loading=async` +
-        `&libraries=marker`;
-      script.async = true;
-      script.defer = true;
-      script.onload = () => {
-        try {
-          initMap();
-        } catch (e) {
-          console.error(e);
-          setError('Google Maps の初期化中にエラーが発生しました');
-          setIsLoading(false);
-        }
-      };
-      script.onerror = () => {
-        setError('Google Maps の読み込みに失敗しました');
-        setIsLoading(false);
-      };
-      document.head.appendChild(script);
-    }
+    document.head.appendChild(script);
 
     return () => {
-      if (intervalId) {
-        window.clearInterval(intervalId);
-      }
+      cancelled = true;
     };
   }, [initialLatitude, initialLongitude]);
 
   const handleConfirm = () => {
-    const marker = markerRef.current;
-    if (!marker || !marker.position) {
+    const g = (window as any).google;
+    if (!markerRef.current || !g?.maps) {
       onClose();
       return;
     }
 
-    let lat: number | null = null;
-    let lng: number | null = null;
-    const pos = marker.position;
+    let lat: number;
+    let lng: number;
 
-    if (pos && typeof pos.lat === 'function' && typeof pos.lng === 'function') {
+    // AdvancedMarker と Marker のどちらでも取れるように
+    if (markerRef.current.position) {
+      const pos = markerRef.current.position;
+      lat = typeof pos.lat === 'function' ? pos.lat() : pos.lat;
+      lng = typeof pos.lng === 'function' ? pos.lng() : pos.lng;
+    } else {
+      const pos = markerRef.current.getPosition();
       lat = pos.lat();
       lng = pos.lng();
-    } else if (
-      pos &&
-      typeof pos.lat === 'number' &&
-      typeof pos.lng === 'number'
-    ) {
-      lat = pos.lat;
-      lng = pos.lng;
-    }
-
-    if (lat == null || lng == null) {
-      onClose();
-      return;
     }
 
     onConfirm(lat, lng);
-    onClose();
   };
 
   return (
-    <div className="fixed inset-0 bg-black bg-opacity-75 flex items-center justify-center z-[60] p-4">
-      <div className="bg-gray-900 rounded-lg shadow-xl w-full max-w-md h-[70vh] flex flex-col relative">
-        <div className="p-4 border-b border-gray-700 flex justify-between items-center">
+    <div className="absolute inset-0 min-h-[100dvh] bg-black bg-opacity-80 z-[60]">
+      <div className="bg-gray-900 w-full h-[100dvh] flex flex-col relative">
+        {/* ヘッダー（セーフエリア込み） */}
+        <div className="pt-[calc(env(safe-area-inset-top)+12px)] px-4 pb-3 border-b border-gray-700 flex justify-between items-center">
           <h2 className="text-lg font-bold">地図で位置を設定</h2>
           <button
             onClick={onClose}
-            className="text-gray-400 hover:text-white text-sm"
+            className="text-gray-300 hover:text-white text-sm"
           >
             ✕
           </button>
@@ -243,6 +216,7 @@ const MapPinModal: React.FC<MapPinModalProps> = ({
           </div>
         )}
 
+        {/* 地図本体：残り全部 */}
         <div className="flex-1 relative">
           <div ref={mapContainerRef} className="w-full h-full" />
           {isLoading && !error && (
@@ -254,7 +228,8 @@ const MapPinModal: React.FC<MapPinModalProps> = ({
           )}
         </div>
 
-        <div className="p-4 border-t border-gray-700 flex justify-end space-x-3">
+        {/* フッター（セーフエリア込み） */}
+        <div className="px-4 pt-3 pb-[calc(env(safe-area-inset-bottom)+12px)] border-t border-gray-700 flex justify-end space-x-3">
           <button
             onClick={onClose}
             className="px-3 py-2 rounded bg-gray-600 hover:bg-gray-500 text-sm"

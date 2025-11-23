@@ -1,8 +1,8 @@
 // src/App.tsx
 import React, { useState, useCallback, useEffect } from 'react';
-// 型だけ import
+// 👇 型だけ import type
 import type { Trap, CaptureLog, Location, Settings } from './types';
-// enum は実行時に使うので通常 import
+// 👇 enum は実行時に使うので通常 import
 import { View, TrapStatus } from './types';
 import * as api from './services/dataService';
 import TrapListScreen from './components/TrapListScreen';
@@ -85,83 +85,37 @@ const App: React.FC = () => {
     setSelectedTrap(newTrap as Trap);
   }, [traps]);
 
-  // --- 罠の保存（楽観的更新＋バックグラウンド同期） ---
   const handleSaveTrap = useCallback(
-    (trapToSave: Trap) => {
+    async (trapToSave: Trap) => {
       const dataToSave: Trap = {
         ...trapToSave,
         id: trapToSave.id || crypto.randomUUID(),
       };
-
-      // 1) 先にフロント側一覧を更新（瞬時に反映）
-      setTraps((prev) => {
-        const index = prev.findIndex((t) => t.id === dataToSave.id);
-        if (index === -1) {
-          return [...prev, dataToSave];
-        }
-        const next = [...prev];
-        next[index] = dataToSave;
-        return next;
-      });
-
-      // 2) モーダルをすぐ閉じる
+      await api.saveTrap(dataToSave);
+      await loadData();
       handleCloseDetail();
-
-      // 3) 保存＆再同期はバックグラウンドで実行
-      (async () => {
-        try {
-          await api.saveTrap(dataToSave);
-          await loadData();
-        } catch (err) {
-          console.error('Failed to save trap', err);
-          setError((prev) => prev ?? '罠情報の保存に失敗しました。（ネットワークやGASの設定を確認してください）');
-        }
-      })();
     },
     [handleCloseDetail, loadData]
   );
 
-  // --- ステータス Hit → 捕獲フォーム起動（楽観的更新） ---
   const handleStatusChangeToHit = useCallback(
-    (trap: Trap) => {
+    async (trap: Trap) => {
       const updatedTrap: Trap = { ...trap, status: TrapStatus.Hit };
+      await api.saveTrap(updatedTrap);
 
-      // 1) 一覧を即時更新
-      setTraps((prev) => {
-        const index = prev.findIndex((t) => t.id === updatedTrap.id);
-        if (index === -1) {
-          return [...prev, updatedTrap];
-        }
-        const next = [...prev];
-        next[index] = updatedTrap;
-        return next;
-      });
-
-      // 2) 捕獲フォームをすぐ開く
       const now = new Date();
       setPrefilledCapture({
-        trapId: updatedTrap.id,
-        trapNumber: updatedTrap.trapNumber,
-        location: updatedTrap.location,
+        trapId: trap.id,
+        trapNumber: trap.trapNumber,
+        location: trap.location,
         captureTime: now.toISOString(),
       });
       setShowCaptureForm(true);
 
-      // 3) 詳細モーダルを閉じる
+      await loadData();
       handleCloseDetail();
-
-      // 4) バックグラウンドで保存＆再同期
-      (async () => {
-        try {
-          await api.saveTrap(updatedTrap);
-          await loadData();
-        } catch (err) {
-          console.error('Failed to update trap status', err);
-          setError((prev) => prev ?? '罠ステータスの更新に失敗しました。');
-        }
-      })();
     },
-    [handleCloseDetail, loadData]
+    [loadData, handleCloseDetail]
   );
 
   // --- 捕獲ログ ---
@@ -171,32 +125,11 @@ const App: React.FC = () => {
   }, []);
 
   const handleSaveCapture = useCallback(
-    (captureToSave: CaptureLog) => {
-      // 1) 一覧を即時更新
-      setCaptures((prev) => {
-        const index = prev.findIndex((c) => c.id === captureToSave.id);
-        if (index === -1) {
-          return [...prev, captureToSave];
-        }
-        const next = [...prev];
-        next[index] = captureToSave;
-        return next;
-      });
-
-      // 2) モーダルをすぐ閉じる
+    async (captureToSave: CaptureLog) => {
+      await api.saveCapture(captureToSave);
+      await loadData();
       setShowCaptureForm(false);
       setPrefilledCapture(null);
-
-      // 3) バックグラウンドで保存＆再同期
-      (async () => {
-        try {
-          await api.saveCapture(captureToSave);
-          await loadData();
-        } catch (err) {
-          console.error('Failed to save capture', err);
-          setError((prev) => prev ?? '捕獲ログの保存に失敗しました。');
-        }
-      })();
     },
     [loadData]
   );
@@ -269,10 +202,7 @@ const App: React.FC = () => {
         );
       case View.Captures:
         return (
-          <CaptureLogScreen
-            captures={captures}
-            onAddCapture={handleAddNewCapture}
-          />
+          <CaptureLogScreen captures={captures} onAddCapture={handleAddNewCapture} />
         );
       case View.Summary:
         return (
@@ -304,10 +234,10 @@ const App: React.FC = () => {
     }
   };
 
-  // --- 初回だけフルスクリーンのローディング ---
+  // --- ローディング画面 ---
   if (isLoading && !traps.length && !captures.length && !locations.length) {
     return (
-      <div className="h-screen w-screen flex flex-col items-center justify-center font-sans max-w-md mx-auto bg-black text-white">
+      <div className="min-h-[100dvh] w-full flex flex-col items-center justify-center font-sans max-w-md mx-auto bg-black text-white">
         <svg
           className="animate-spin -ml-1 mr-3 h-10 w-10 text-white"
           xmlns="http://www.w3.org/2000/svg"
@@ -336,8 +266,8 @@ const App: React.FC = () => {
 
   // --- 通常画面 ---
   return (
-    <div className="h-screen w-screen flex flex-col font-sans max-w-md mx-auto bg-black text-white shadow-2xl">
-      <main className="flex-1 overflow-y-auto pb-20">
+    <div className="min-h-[100dvh] w-full flex flex-col font-sans max-w-md mx-auto bg-black text-white shadow-2xl">
+      <main className="flex-1 pb-20">
         <MainHeader />
         {renderView()}
       </main>

@@ -1,12 +1,43 @@
 <!doctype html>
-<html lang="en">
+<html lang="ja">
   <head>
     <meta charset="UTF-8" />
-    <link rel="icon" type="image/svg+xml" href="/vite.svg" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>hunting-log</title>
+
+    <!-- 画面サイズ / セーフエリア対応（iPhoneのノッチ対策も含む） -->
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, viewport-fit=cover"
+    />
+
+    <title>Hunting Log</title>
+
+    <!-- =========================
+         iOS: ホーム画面追加時の「アプリ化 / フルスクリーン宣言」
+         ========================= -->
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="Hunting Log" />
+
+    <!-- Android/その他のPWA対応（ついでに） -->
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="theme-color" content="#000000" />
+
+    <!-- PWA manifest -->
+    <link rel="manifest" href="/manifest.webmanifest" />
+
+    <!-- iOS アイコン（public配下に置く） -->
+    <link rel="apple-touch-icon" href="/icon-192.png" />
+    <!-- できれば複数サイズ置くとよりキレイ -->
+    <link rel="apple-touch-icon" sizes="512x512" href="/icon-512.png" />
+
+    <!-- スプラッシュ（任意・なくても動く） -->
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+
+    <!-- favicon（任意） -->
+    <link rel="icon" type="image/png" href="/icon-192.png" />
   </head>
-  <body>
+
+  <body class="bg-black text-white">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
