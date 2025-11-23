@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import type { CaptureLog } from '../types';
 import { CaptureStatus } from '../types';
 import { SEX_OPTIONS, WEIGHT_CLASS_OPTIONS, CAPTURE_STATUS_OPTIONS } from '../constants';
@@ -14,6 +14,7 @@ const CaptureFormModal: React.FC<CaptureFormModalProps> = ({ onClose, onSave, in
     ...initialData,
     captureTime: initialData?.captureTime || new Date().toISOString(),
   }));
+  const [isSaving, setIsSaving] = useState(false);
 
   useEffect(() => {
     document.body.classList.add('overflow-hidden');
@@ -29,7 +30,9 @@ const CaptureFormModal: React.FC<CaptureFormModalProps> = ({ onClose, onSave, in
     setFormData(prev => ({ ...prev, [name]: value }));
   };
 
-  const handleSave = () => {
+  const handleSave = useCallback(() => {
+    if (isSaving) return; // 連打防止
+
     // Basic validation
     if (
       !formData.captureTime ||
@@ -53,8 +56,18 @@ const CaptureFormModal: React.FC<CaptureFormModalProps> = ({ onClose, onSave, in
       trapId: formData.trapId,
       trapNumber: formData.trapNumber,
     };
-    onSave(dataToSave);
-  };
+
+    // ここで即閉じてUIを止めない（同期は親でバックグラウンド）
+    setIsSaving(true);
+    onClose();
+
+    try {
+      onSave(dataToSave);
+    } finally {
+      // 親側が完了してもこの画面は閉じているので、念のため解除
+      setTimeout(() => setIsSaving(false), 0);
+    }
+  }, [formData, isSaving, onClose, onSave]);
 
   return (
     <div className="fixed inset-0 bg-black bg-opacity-75 flex items-center justify-center z-50 p-4">
@@ -170,15 +183,17 @@ const CaptureFormModal: React.FC<CaptureFormModalProps> = ({ onClose, onSave, in
         <div className="bg-gray-900 mt-auto px-6 py-4 flex justify-end space-x-3">
           <button
             onClick={onClose}
-            className="px-4 py-2 rounded-md text-white bg-gray-600 hover:bg-gray-500 transition-colors"
+            disabled={isSaving}
+            className={`px-4 py-2 rounded-md text-white transition-colors ${isSaving ? 'bg-gray-700 cursor-not-allowed opacity-60' : 'bg-gray-600 hover:bg-gray-500'}`}
           >
             キャンセル
           </button>
           <button
             onClick={handleSave}
-            className="px-4 py-2 rounded-md text-white bg-blue-600 hover:bg-blue-700 transition-colors"
+            disabled={isSaving}
+            className={`px-4 py-2 rounded-md text-white transition-colors ${isSaving ? 'bg-blue-800 cursor-not-allowed opacity-70' : 'bg-blue-600 hover:bg-blue-700'}`}
           >
-            登録
+            {isSaving ? '保存中…' : '登録'}
           </button>
         </div>
       </div>
